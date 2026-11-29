@@ -1,0 +1,34 @@
+const origin='https://highindex.netlify.app';
+const cors={'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'authorization, apikey, content-type','Access-Control-Allow-Methods':'POST, OPTIONS','Vary':'Origin'};
+const out=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{...cors,'Content-Type':'application/json','Cache-Control':'no-store'}});
+Deno.serve(async(req)=>{
+if(req.method==='OPTIONS')return new Response(null,{headers:cors});
+if(req.method!=='POST')return out({error:'Method not allowed'},405);
+try{
+const base=Deno.env.get('SUPABASE_URL')!, secret=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, anon=Deno.env.get('SUPABASE_ANON_KEY')!;
+const auth=req.headers.get('authorization')||'';
+if(!auth.startsWith('Bearer '))return out({error:'Sign in required'},401);
+const userRes=await fetch(base+'/auth/v1/user',{headers:{apikey:anon,authorization:auth}});
+if(!userRes.ok)return out({error:'Sign in required'},401);
+const user=await userRes.json();if(!user.id||!user.email_confirmed_at)return out({error:'Confirm your email first'},403);
+const raw=await req.text();if(raw.length>220000)return out({error:'Request too large'},413);
+const body=JSON.parse(raw);
+const admin=user.app_metadata?.highindex_admin===true;
+const call=async(path:string,method='GET',data?:unknown)=>{
+const r=await fetch(base+'/rest/v1/'+path,{method,headers:{apikey:secret,authorization:'Bearer '+secret,'Content-Type':'application/json',Prefer:'return=representation'},...(data===undefined?{}:{body:JSON.stringify(data)})});
+const j=await r.json().catch(()=>null);if(!r.ok)throw Error(j?.message||'Database operation failed');return j;
+};
+if(body.action==='role')return out({admin});
+if(body.action==='submit'){
+if(!Array.isArray(body.urls)||body.urls.length<1||body.urls.length>100)return out({error:'Submit 1 to 100 URLs'},400);
+const urls=[...new Set(body.urls.map((s:unknown)=>{if(typeof s!=='string'||s.length>2048)throw Error('Invalid URL');const u=new URL(s.trim());if(!['http:','https:'].includes(u.protocol)||u.username||u.password||!u.hostname.includes('.')||u.hostname.endsWith('.local')||u.hostname.endsWith('.internal'))throw Error('Invalid public URL');u.hash='';return u.href;}))];
+return out({accepted:await call('rpc/hi_submit_service','POST',{p_user:user.id,p_urls:urls})});
+}
+if(!admin)return out({error:'Owner access required'},403);
+if(body.action==='overview'){const [accounts,jobs,settings,publications]=await Promise.all([call('hi_accounts?select=user_id,credits,created_at&limit=100'),call('hi_jobs?select=id,user_id,url,status,created_at&order=created_at.desc&limit=100'),call('hi_settings?select=*'),call('hi_publications?select=*&limit=100')]);return out({accounts,jobs,settings:settings[0],publications});}
+if(body.action==='grant'){if(!Number.isInteger(body.amount)||body.amount<1||body.amount>1000)return out({error:'Invalid test credit amount'},400);return out({granted:await call('rpc/hi_grant_service','POST',{p_user:body.user_id,p_amount:body.amount,p_ref:'owner-test:'+body.request_id})});}
+if(body.action==='cancel')return out({cancelled:await call('rpc/hi_cancel_service','POST',{p_job:body.job_id})});
+if(body.action==='settings'){const b=body.settings;if(typeof b?.paused!=='boolean'||!Number.isInteger(b.daily_ai_budget_cents)||b.daily_ai_budget_cents<0||b.daily_ai_budget_cents>10000||!Number.isInteger(b.daily_job_limit)||b.daily_job_limit<1||b.daily_job_limit>10000)return out({error:'Invalid settings'},400);return out(await call('hi_settings?id=eq.true','PATCH',{paused:b.paused,daily_ai_budget_cents:b.daily_ai_budget_cents,daily_job_limit:b.daily_job_limit}));}
+return out({error:'Unknown action'},400);
+}catch(e){const m=e instanceof Error?e.message:'Request failed';return out({error:m==='Insufficient credits'?m:'Request could not be completed. Check your URLs or settings.'},400)}
+});
