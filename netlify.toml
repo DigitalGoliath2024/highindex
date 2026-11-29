@@ -1,0 +1,24 @@
+[build]
+  publish = "public"
+
+[[redirects]]
+  from = "/app"
+  to = "/app.html"
+  status = 200
+
+[[redirects]]
+  from = "/offer"
+  to = "/offer.html"
+  status = 200
+
+[[redirects]]
+  from = "/api/*"
+  to = "/api-unavailable.json"
+  status = 503
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
