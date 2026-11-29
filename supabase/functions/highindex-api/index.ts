@@ -25,6 +25,19 @@ const urls=[...new Set(body.urls.map((s:unknown)=>{if(typeof s!=='string'||s.len
 return out({accepted:await call('rpc/hi_submit_service','POST',{p_user:user.id,p_urls:urls})});
 }
 if(!admin)return out({error:'Owner access required'},403);
+if(body.action==='dry_run'){
+const recovered=await call('rpc/hi_recover_test_service','POST',{});
+const jobs=await call('rpc/hi_claim_test_service','POST',{p_limit:10});
+let completed=0;
+for(const j of jobs){if(await call('rpc/hi_finish_test_service','POST',{p_job:j.job_id,p_token:j.token}))completed++;}
+return out({recovered,claimed:jobs.length,completed});
+}
+if(body.action==='events')return out(await call('hi_worker_events?select=job_id,event,created_at&order=created_at.desc&limit=50'));
+if(body.action==='publication_add'){
+const name=String(body.name||'').trim();const u=new URL(String(body.url||''));
+if(!name||name.length>100||u.protocol!=='https:'||u.username||u.password||u.search||u.hash)return out({error:'Enter a publication name and HTTPS site URL'},400);
+return out(await call('hi_publications','POST',{name,site_url:u.href,enabled:false}));
+}
 if(body.action==='overview'){const [accounts,jobs,settings,publications]=await Promise.all([call('hi_accounts?select=user_id,credits,created_at&limit=100'),call('hi_jobs?select=id,user_id,url,status,created_at&order=created_at.desc&limit=100'),call('hi_settings?select=*'),call('hi_publications?select=*&limit=100')]);return out({accounts,jobs,settings:settings[0],publications});}
 if(body.action==='grant'){if(!Number.isInteger(body.amount)||body.amount<1||body.amount>1000)return out({error:'Invalid test credit amount'},400);return out({granted:await call('rpc/hi_grant_service','POST',{p_user:body.user_id,p_amount:body.amount,p_ref:'owner-test:'+body.request_id})});}
 if(body.action==='cancel')return out({cancelled:await call('rpc/hi_cancel_service','POST',{p_job:body.job_id})});
