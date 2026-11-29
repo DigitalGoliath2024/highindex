@@ -38,6 +38,18 @@ const name=String(body.name||'').trim();const u=new URL(String(body.url||''));
 if(!name||name.length>100||u.protocol!=='https:'||u.username||u.password||u.search||u.hash)return out({error:'Enter a publication name and HTTPS site URL'},400);
 return out(await call('hi_publications','POST',{name,site_url:u.href,enabled:false}));
 }
+if(body.action==='business'){
+const [packages,integrations,costs]=await Promise.all([call('hi_packages?select=*&order=credits'),call('hi_integrations?select=*&order=provider'),call('hi_cost_events?select=provider,cost_micros,created_at&order=created_at.desc&limit=100')]);return out({packages,integrations,costs});
+}
+if(body.action==='package_update'){
+const b=body.package;if(!b||!/^[0-9a-f-]{36}$/i.test(b.id)||typeof b.name!=='string'||!b.name.trim()||b.name.length>80||!Number.isInteger(b.credits)||b.credits<1||b.credits>100000||!Number.isInteger(b.price_cents)||b.price_cents<1||b.price_cents>10000000)return out({error:'Invalid package'},400);
+return out(await call('hi_packages?id=eq.'+b.id,'PATCH',{name:b.name.trim(),credits:b.credits,price_cents:b.price_cents,enabled:false}));
+}
+if(body.action==='publication_edit'){
+const id=String(body.id||'');if(!/^[0-9a-f-]{36}$/i.test(id))return out({error:'Invalid publication'},400);
+const name=String(body.name||'').trim();const u=new URL(String(body.url||''));if(!name||name.length>100||u.protocol!=='https:'||u.username||u.password||u.search||u.hash)return out({error:'Invalid publication'},400);
+return out(await call('hi_publications?id=eq.'+id,'PATCH',{name,site_url:u.href,enabled:false}));
+}
 if(body.action==='overview'){const [accounts,jobs,settings,publications]=await Promise.all([call('hi_accounts?select=user_id,credits,created_at&limit=100'),call('hi_jobs?select=id,user_id,url,status,created_at&order=created_at.desc&limit=100'),call('hi_settings?select=*'),call('hi_publications?select=*&limit=100')]);return out({accounts,jobs,settings:settings[0],publications});}
 if(body.action==='grant'){if(!Number.isInteger(body.amount)||body.amount<1||body.amount>1000)return out({error:'Invalid test credit amount'},400);return out({granted:await call('rpc/hi_grant_service','POST',{p_user:body.user_id,p_amount:body.amount,p_ref:'owner-test:'+body.request_id})});}
 if(body.action==='cancel')return out({cancelled:await call('rpc/hi_cancel_service','POST',{p_job:body.job_id})});
