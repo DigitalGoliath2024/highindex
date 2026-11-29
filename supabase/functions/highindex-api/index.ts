@@ -25,6 +25,18 @@ const urls=[...new Set(body.urls.map((s:unknown)=>{if(typeof s!=='string'||s.len
 return out({accepted:await call('rpc/hi_submit_service','POST',{p_user:user.id,p_urls:urls})});
 }
 if(!admin)return out({error:'Owner access required'},403);
+if(body.action==='drafts')return out(await call('hi_editorial_drafts?select=*&order=created_at.desc&limit=50'));
+if(body.action==='draft_create'){
+const id=String(body.job_id||''), title=String(body.title||'').trim(), content=String(body.content||'').trim();
+if(!/^[0-9a-f-]{36}$/i.test(id)||!title||title.length>200||content.length<100||content.length>50000)return out({error:'Invalid draft; supply title and at least 100 characters of content'},400);
+return out(await call('hi_editorial_drafts','POST',{job_id:id,title,content,state:'review'}));
+}
+if(body.action==='draft_review'){
+const id=String(body.id||'');if(!/^[0-9a-f-]{36}$/i.test(id)||!['approved','rejected'].includes(body.state))return out({error:'Invalid review'},400);
+const rows=await call('hi_editorial_drafts?id=eq.'+id+'&state=eq.review','PATCH',{state:body.state});if(!rows.length)return out({error:'Draft is no longer awaiting review'},409);return out(rows[0]);
+}
+if(body.action==='orders')return out(await call('hi_orders?select=*&order=created_at.desc&limit=100'));
+if(body.action==='notifications')return out(await call('hi_email_outbox?select=id,template,state,attempts,created_at&order=created_at.desc&limit=100'));
 if(body.action==='inspection_targets')return out(await call('hi_inspection_targets?select=*&order=hostname'));
 if(body.action==='inspection_target_set'){
 const host=String(body.hostname||'').toLowerCase();
