@@ -1,0 +1,12 @@
+create table public.hi_packages(id uuid primary key default gen_random_uuid(),name text not null unique,credits integer not null check(credits between 1 and 100000),price_cents integer not null check(price_cents between 1 and 10000000),enabled boolean not null default false,created_at timestamptz not null default now());
+insert into public.hi_packages(name,credits,price_cents) values('Starter',50,999),('Growth',200,2499),('Professional',500,4999),('Agency',1500,11999);
+create table public.hi_cost_events(id uuid primary key default gen_random_uuid(),job_id uuid references public.hi_jobs(id),provider text not null,external_ref text not null unique,cost_micros bigint not null check(cost_micros>=0),created_at timestamptz not null default now());
+create table public.hi_integrations(provider text primary key,enabled boolean not null default false,configured boolean not null default false,updated_at timestamptz not null default now());
+insert into public.hi_integrations(provider) values('OpenAI'),('WordPress'),('Payments'),('Email'),('Index verification');
+alter table public.hi_packages enable row level security;
+alter table public.hi_cost_events enable row level security;
+alter table public.hi_integrations enable row level security;
+revoke all on public.hi_packages,public.hi_cost_events,public.hi_integrations from public,anon,authenticated;
+grant select,insert,update on public.hi_packages,public.hi_integrations to service_role;
+grant select,insert on public.hi_cost_events to service_role;
+alter table public.hi_jobs add column mode text not null default 'test' check(mode in ('test','live'));
