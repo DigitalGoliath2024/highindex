@@ -25,6 +25,36 @@ const urls=[...new Set(body.urls.map((s:unknown)=>{if(typeof s!=='string'||s.len
 return out({accepted:await call('rpc/hi_submit_service','POST',{p_user:user.id,p_urls:urls})});
 }
 if(!admin)return out({error:'Owner access required'},403);
+if(body.action==='inspection_targets')return out(await call('hi_inspection_targets?select=*&order=hostname'));
+if(body.action==='inspection_target_set'){
+const host=String(body.hostname||'').toLowerCase();
+if(!['usaweed.org','www.usaweed.org'].includes(host)||typeof body.enabled!=='boolean')return out({error:'Only the initial approved test hosts are supported'},400);
+return out(await call('hi_inspection_targets?hostname=eq.'+host,'PATCH',{enabled:body.enabled}));
+}
+if(body.action==='inspect_test'){
+const id=String(body.job_id||'');if(!/^[0-9a-f-]{36}$/i.test(id))return out({error:'Invalid job'},400);
+const settings=await call('hi_settings?select=paused');if(settings[0]?.paused!==false)return out({error:'Processing is paused'},409);
+const jobs=await call('hi_jobs?id=eq.'+id+'&mode=eq.test&select=id,url');if(jobs.length!==1)return out({error:'Test job not found'},404);
+const u=new URL(jobs[0].url);
+if(u.protocol!=='https:'||u.port||u.username||u.password||!['usaweed.org','www.usaweed.org'].includes(u.hostname))return out({error:'URL is outside the approved test hosts'},400);
+const targets=await call('hi_inspection_targets?hostname=eq.'+u.hostname+'&enabled=eq.true&select=hostname');if(!targets.length)return out({error:'Enable this inspection host first'},409);
+const r=await fetch(u.href,{redirect:'manual',signal:AbortSignal.timeout(12000),headers:{Accept:'text/html','User-Agent':'HighIndexTechnicalCheck/0.1'}});
+const findings:string[]=[];const robots=r.headers.get('x-robots-tag')||'';let noindex=/\bnoindex\b/i.test(robots),canonical=null;
+if(r.status>=300&&r.status<400)findings.push('Redirect detected; destination not fetched.');
+if(!r.ok)findings.push('HTTP '+r.status);
+if(r.ok&&r.body&&/text\/html/i.test(r.headers.get('content-type')||'')){
+const reader=r.body.getReader();const decoder=new TextDecoder();let html='',bytes=0;
+try{while(bytes<262144){const chunk=await reader.read();if(chunk.done)break;const take=chunk.value.subarray(0,262144-bytes);bytes+=take.length;html+=decoder.decode(take,{stream:true});if(/<\/head\s*>/i.test(html))break;}}finally{await reader.cancel().catch(()=>{});}
+for(const tag of html.match(/<meta\b[^>]*>/gi)||[]){if(/\bname\s*=\s*["']?(robots|googlebot)\b/i.test(tag)&&/\bnoindex\b/i.test(tag))noindex=true;}
+for(const tag of html.match(/<link\b[^>]*>/gi)||[]){if(/\brel\s*=\s*["']?canonical\b/i.test(tag)){const m=tag.match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);if(m){try{canonical=new URL(m[1]||m[2]||m[3],u).href.slice(0,2048)}catch{}}break;}}
+if(!/<\/head\s*>/i.test(html))findings.push('HTML head incomplete; directives may be missing.');
+if(!canonical)findings.push('Canonical not detected in inspected HTML.');
+}else{await r.body?.cancel().catch(()=>{});}
+if(noindex)findings.push('Noindex directive detected.');
+findings.push('Technical check only; indexing status not verified.');
+const result=await call('hi_inspections','POST',{job_id:id,http_status:r.status,canonical_url:canonical,noindex,findings});
+return out(result[0]);
+}
 if(body.action==='dry_run'){
 const recovered=await call('rpc/hi_recover_test_service','POST',{});
 const jobs=await call('rpc/hi_claim_test_service','POST',{p_limit:10});
